@@ -1,0 +1,15 @@
+services:
+  - type: worker
+    name: bc-patrol-operations
+    runtime: node
+    plan: starter
+    region: ohio
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        value: "1584238122626060432"
+      - key: DISCORD_GUILD_ID
+        value: "1540814008087748628"
