@@ -14,6 +14,9 @@ const channelEnv = {
   priority: 'PRIORITY_TRACKER_CHANNEL_ID'
 };
 
+// Runtime-only roster. Entries clear when this worker restarts; durable storage is not configured.
+const activeUnits = new Map();
+
 function configuredId(key) { return cfg[channelEnv[key]]?.trim(); }
 async function getTextChannel(guild, key) {
   const id = configuredId(key);
@@ -34,7 +37,7 @@ async function requireStaff(interaction) {
 async function sendTo(interaction, key, payload) {
   const channel = await getTextChannel(interaction.guild, key);
   if (!channel) {
-    await interaction.reply({ content: `This feature is not configured. Ask an administrator to set ${channelEnv[key]} to the ID of the existing channel. No channel was created or changed.`, ephemeral: true });
+    await interaction.reply({ content: 'This feature is not configured. Ask an administrator to set ' + channelEnv[key] + ' to the ID of the existing channel. No channel was created or changed.', ephemeral: true });
     return false;
   }
   await channel.send({ ...payload, allowedMentions: { parse: [] } });
@@ -43,7 +46,7 @@ async function sendTo(interaction, key, payload) {
 const embed = (title, description, color = 0x2457a6) =>
   new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp();
 
-client.once(Events.ClientReady, c => console.log(`BC Patrol Operations online as ${c.user.tag}`));
+client.once(Events.ClientReady, c => console.log('BC Patrol Operations online as ' + c.user.tag));
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
   try {
@@ -55,52 +58,74 @@ client.on(Events.InteractionCreate, async interaction => {
       const title = interaction.options.getString('title', true);
       const details = interaction.options.getString('details') || 'Further details will be shared by patrol leadership.';
       const time = interaction.options.getString('time') || 'Time to be confirmed';
-      const ok = await sendTo(interaction, 'announcements', { embeds: [embed('📌 Patrol Session: ' + title, `**Start:** ${time}\n**Details:** ${details}`)] });
+      const ok = await sendTo(interaction, 'announcements', { embeds: [embed('📌 Patrol Session: ' + title, '**Start:** ' + time + '\n**Details:** ' + details)] });
       if (ok) await interaction.reply({ content: 'Patrol session announcement posted.', ephemeral: true });
     } else if (name === 'patrol-end') {
       const summary = interaction.options.getString('summary', true);
       const count = interaction.options.getInteger('attendance');
-      const ok = await sendTo(interaction, 'announcements', { embeds: [embed('🏁 Patrol Session Concluded', `${summary}${count === null ? '' : `\n**Attendance:** ${count}`}`)] });
+      const detail = summary + (count === null ? '' : '\n**Attendance:** ' + count);
+      const ok = await sendTo(interaction, 'announcements', { embeds: [embed('🏁 Patrol Session Concluded', detail)] });
       if (ok) await interaction.reply({ content: 'Patrol wrap-up posted.', ephemeral: true });
     } else if (name === 'patrol-alert') {
       const urgency = interaction.options.getString('urgency', true);
       const message = interaction.options.getString('message', true);
-      const ok = await sendTo(interaction, 'notifications', { embeds: [embed(`🚨 ${urgency} Patrol Notification`, message, urgency === 'Urgent' ? 0xc0392b : 0xd18b26)] });
+      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('🚨 ' + urgency + ' Patrol Notification', message, urgency === 'Urgent' ? 0xc0392b : 0xd18b26)] });
       if (ok) await interaction.reply({ content: 'Patrol notification sent.', ephemeral: true });
     } else if (name === 'priority') {
       const status = interaction.options.getString('status', true);
       const reason = interaction.options.getString('reason') || 'No additional details provided.';
       const label = { active: '🔴 PRIORITY ACTIVE', hold: '🟡 PRIORITY ON HOLD', closed: '🟢 PRIORITY CLOSED' }[status];
-      const ok = await sendTo(interaction, 'priority', { embeds: [embed(label, `${reason}\n\nUpdated by ${interaction.user.tag}.`, status === 'active' ? 0xc0392b : status === 'hold' ? 0xd18b26 : 0x238b57)] });
+      const color = status === 'active' ? 0xc0392b : status === 'hold' ? 0xd18b26 : 0x238b57;
+      const ok = await sendTo(interaction, 'priority', { embeds: [embed(label, reason + '\n\nUpdated by ' + interaction.user.tag + '.', color)] });
       if (ok) await interaction.reply({ content: 'Priority tracker updated.', ephemeral: true });
     } else if (name === 'unit-status') {
       const callsign = interaction.options.getString('callsign', true);
       const status = interaction.options.getString('status', true);
       const location = interaction.options.getString('location') || 'Not provided';
-      const ok = await sendTo(interaction, 'notifications', { embeds: [embed(`🚓 Unit ${callsign}`, `**Status:** ${status}\n**Location:** ${location}`)] });
+      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('🚓 Unit ' + callsign, '**Status:** ' + status + '\n**Location:** ' + location)] });
       if (ok) await interaction.reply({ content: 'Unit status posted.', ephemeral: true });
+    } else if (name === 'patrol-sign-in') {
+      const callsign = interaction.options.getString('callsign', true).trim().slice(0, 32);
+      const assignment = interaction.options.getString('assignment', true).trim().slice(0, 80);
+      const location = (interaction.options.getString('location') || 'Not provided').trim().slice(0, 100);
+      const duplicate = [...activeUnits.values()].find(unit => unit.callsign.toLowerCase() === callsign.toLowerCase() && unit.userId !== interaction.user.id);
+      if (duplicate) { await interaction.reply({ content: 'That callsign is already in use by another signed-in member. Contact patrol leadership if this is an assignment error.', ephemeral: true }); return; }
+      activeUnits.set(interaction.user.id, { userId: interaction.user.id, displayName: interaction.member?.displayName || interaction.user.username, callsign, assignment, location, signedInAt: new Date() });
+      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('🟢 Officer Signed In', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + callsign + '\n**Assignment:** ' + assignment + '\n**Location:** ' + location)] });
+      await interaction.reply({ content: ok ? 'You are signed in as ' + callsign + '. Use /patrol-roster to view active units.' : 'You are signed in as ' + callsign + ', but the notification channel is not configured. The roster entry is active only while this bot process is running.', ephemeral: true });
+    } else if (name === 'patrol-sign-out') {
+      const unit = activeUnits.get(interaction.user.id);
+      if (!unit) { await interaction.reply({ content: 'You are not currently signed into patrol.', ephemeral: true }); return; }
+      activeUnits.delete(interaction.user.id);
+      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('⚫ Officer Signed Out', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + unit.callsign + '\n**Assignment:** ' + unit.assignment)] });
+      await interaction.reply({ content: ok ? 'You have signed out of patrol (' + unit.callsign + ').' : 'You have signed out of patrol (' + unit.callsign + '); the notification channel is not configured.', ephemeral: true });
+    } else if (name === 'patrol-roster') {
+      const units = [...activeUnits.values()].sort((a, b) => a.callsign.localeCompare(b.callsign));
+      const description = units.length ? units.map(unit => '**' + unit.callsign + '** — ' + unit.displayName + '\n' + unit.assignment + ' · ' + unit.location).join('\n\n') : 'No officers are currently signed into patrol.';
+      await interaction.reply({ embeds: [embed('🚓 Active Patrol Roster (' + units.length + ')', description)], ephemeral: false });
     } else if (['postal','patrol-map','time-zones'].includes(name)) {
       const key = name === 'postal' ? 'postalMap' : name === 'patrol-map' ? 'patrolMap' : 'timezones';
       const id = configuredId(key);
       const channel = id ? await interaction.guild.channels.fetch(id).catch(() => null) : null;
       const url = name === 'postal' ? cfg.POSTAL_MAP_URL : name === 'patrol-map' ? cfg.PATROL_MAP_URL : null;
       const lines = [];
-      if (channel) lines.push(`Channel: <#${channel.id}>`);
-      if (url) lines.push(`Reference: ${url}`);
+      if (channel) lines.push('Channel: <#' + channel.id + '>');
+      if (url) lines.push('Reference: ' + url);
       if (!lines.length) lines.push('This reference is not configured yet.');
       await interaction.reply({ content: lines.join('\n'), ephemeral: true });
     } else if (name === 'ingame-post') {
       const platform = interaction.options.getString('platform', true);
       const content = interaction.options.getString('content', true);
       const key = platform === 'instagram' ? 'instagram' : 'tweets';
-      const ok = await sendTo(interaction, key, { embeds: [embed(platform === 'instagram' ? '📱 In-Game Instagram' : '📱 In-Game Tweets', content)] });
+      const title = platform === 'instagram' ? '📱 In-Game Instagram' : '📱 In-Game Tweets';
+      const ok = await sendTo(interaction, key, { embeds: [embed(title, content)] });
       if (ok) await interaction.reply({ content: 'In-character post published.', ephemeral: true });
     } else if (name === 'patrol-config-check') {
       const rows = await Promise.all(Object.entries(channelEnv).map(async ([key, env]) => {
         const id = cfg[env]?.trim();
-        if (!id) return `⚪ **${key}** — not configured`;
+        if (!id) return '⚪ **' + key + '** — not configured';
         const ch = await interaction.guild.channels.fetch(id).catch(() => null);
-        return ch ? `🟢 **${key}** — <#${ch.id}>` : `🔴 **${key}** — ID set but channel unavailable`;
+        return ch ? '🟢 **' + key + '** — <#' + ch.id + '>' : '🔴 **' + key + '** — ID set but channel unavailable';
       }));
       await interaction.reply({ content: rows.join('\n'), ephemeral: true });
     }
