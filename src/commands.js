@@ -21,6 +21,12 @@ const commands = [
     .addStringOption(o => o.setName('status').setDescription('Unit status').setRequired(true)
       .addChoices({name:'10-8 Available',value:'10-8 Available'},{name:'10-6 Busy',value:'10-6 Busy'},{name:'10-7 Out of service',value:'10-7 Out of service'},{name:'10-23 On scene',value:'10-23 On scene'}))
     .addStringOption(o => o.setName('location').setDescription('Optional location / postal').setRequired(false)),
+  new SlashCommandBuilder().setName('patrol-sign-in').setDescription('Sign yourself into an active patrol')
+    .addStringOption(o => o.setName('callsign').setDescription('Your assigned callsign').setRequired(true))
+    .addStringOption(o => o.setName('assignment').setDescription('Department or patrol assignment').setRequired(true))
+    .addStringOption(o => o.setName('location').setDescription('Current location or postal').setRequired(false)),
+  new SlashCommandBuilder().setName('patrol-sign-out').setDescription('Sign yourself out of patrol'),
+  new SlashCommandBuilder().setName('patrol-roster').setDescription('View officers currently signed into patrol'),
   new SlashCommandBuilder().setName('postal').setDescription('Show the postal map reference'),
   new SlashCommandBuilder().setName('time-zones').setDescription('Show the time-zone coordination channel'),
   new SlashCommandBuilder().setName('patrol-map').setDescription('Show the patrol map reference'),
