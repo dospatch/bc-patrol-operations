@@ -1,5 +1,6 @@
 require('dotenv').config();
-const { Client, GatewayIntentBits, EmbedBuilder, Events, ChannelType, PermissionFlagsBits } = require('discord.js');
+const { Client, GatewayIntentBits, EmbedBuilder, Events, ChannelType, PermissionFlagsBits, REST, Routes } = require('discord.js');
+const { commands } = require('./commands');
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const cfg = process.env;
@@ -46,7 +47,20 @@ async function sendTo(interaction, key, payload) {
 const embed = (title, description, color = 0x2457a6) =>
   new EmbedBuilder().setColor(color).setTitle(title).setDescription(description).setTimestamp();
 
-client.once(Events.ClientReady, c => console.log('BC Patrol Operations online as ' + c.user.tag));
+client.once(Events.ClientReady, async c => {
+  console.log('BC Patrol Operations online as ' + c.user.tag);
+  if (cfg.DISCORD_CLIENT_ID && cfg.DISCORD_GUILD_ID) {
+    try {
+      const rest = new REST({ version: '10' }).setToken(cfg.DISCORD_TOKEN);
+      await rest.put(Routes.applicationGuildCommands(cfg.DISCORD_CLIENT_ID, cfg.DISCORD_GUILD_ID), { body: commands });
+      console.log('Registered ' + commands.length + ' BCGAMING patrol slash commands.');
+    } catch (error) {
+      console.error('Slash-command registration failed:', error);
+    }
+  } else {
+    console.warn('DISCORD_CLIENT_ID or DISCORD_GUILD_ID is missing; slash commands were not refreshed.');
+  }
+});
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
   try {
@@ -91,14 +105,16 @@ client.on(Events.InteractionCreate, async interaction => {
       const duplicate = [...activeUnits.values()].find(unit => unit.callsign.toLowerCase() === callsign.toLowerCase() && unit.userId !== interaction.user.id);
       if (duplicate) { await interaction.reply({ content: 'That callsign is already in use by another signed-in member. Contact patrol leadership if this is an assignment error.', ephemeral: true }); return; }
       activeUnits.set(interaction.user.id, { userId: interaction.user.id, displayName: interaction.member?.displayName || interaction.user.username, callsign, assignment, location, signedInAt: new Date() });
-      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('🟢 Officer Signed In', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + callsign + '\n**Assignment:** ' + assignment + '\n**Location:** ' + location)] });
-      await interaction.reply({ content: ok ? 'You are signed in as ' + callsign + '. Use /patrol-roster to view active units.' : 'You are signed in as ' + callsign + ', but the notification channel is not configured. The roster entry is active only while this bot process is running.', ephemeral: true });
+      const channel = await getTextChannel(interaction.guild, 'notifications');
+      if (channel) await channel.send({ embeds: [embed('🟢 Officer Signed In', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + callsign + '\n**Assignment:** ' + assignment + '\n**Location:** ' + location)], allowedMentions: { parse: [] } });
+      await interaction.reply({ content: (channel ? 'You are signed in as ' + callsign + '. Use /patrol-roster to view active units.' : 'You are signed in as ' + callsign + ', but the notification channel is not configured.') + ' The roster entry is active only while this bot process is running.', ephemeral: true });
     } else if (name === 'patrol-sign-out') {
       const unit = activeUnits.get(interaction.user.id);
       if (!unit) { await interaction.reply({ content: 'You are not currently signed into patrol.', ephemeral: true }); return; }
       activeUnits.delete(interaction.user.id);
-      const ok = await sendTo(interaction, 'notifications', { embeds: [embed('⚫ Officer Signed Out', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + unit.callsign + '\n**Assignment:** ' + unit.assignment)] });
-      await interaction.reply({ content: ok ? 'You have signed out of patrol (' + unit.callsign + ').' : 'You have signed out of patrol (' + unit.callsign + '); the notification channel is not configured.', ephemeral: true });
+      const channel = await getTextChannel(interaction.guild, 'notifications');
+      if (channel) await channel.send({ embeds: [embed('⚫ Officer Signed Out', '**Officer:** ' + interaction.user + '\n**Callsign:** ' + unit.callsign + '\n**Assignment:** ' + unit.assignment)], allowedMentions: { parse: [] } });
+      await interaction.reply({ content: channel ? 'You have signed out of patrol (' + unit.callsign + ').' : 'You have signed out of patrol (' + unit.callsign + '); the notification channel is not configured.', ephemeral: true });
     } else if (name === 'patrol-roster') {
       const units = [...activeUnits.values()].sort((a, b) => a.callsign.localeCompare(b.callsign));
       const description = units.length ? units.map(unit => '**' + unit.callsign + '** — ' + unit.displayName + '\n' + unit.assignment + ' · ' + unit.location).join('\n\n') : 'No officers are currently signed into patrol.';
